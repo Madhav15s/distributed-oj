@@ -22,7 +22,7 @@ jobs:
 
       - name: Build and push images
         run: |
-          IMAGE_PREFIX=ghcr.io/${{ github.repository_owner }}/distributed-oj
+          IMAGE_PREFIX=ghcr.io/madhav15s/distributed-oj
           docker build -t $IMAGE_PREFIX-api:${{ github.sha }} -t $IMAGE_PREFIX-api:latest ./api
           docker build -t $IMAGE_PREFIX-judge:${{ github.sha }} -t $IMAGE_PREFIX-judge:latest ./judge
           docker build -t $IMAGE_PREFIX-frontend:${{ github.sha }} -t $IMAGE_PREFIX-frontend:latest ./frontend
@@ -46,10 +46,10 @@ jobs:
             cd /opt/distributed-oj
             git pull
             cat > .images.env <<'EOF'
-            API_IMAGE=ghcr.io/${{ github.repository_owner }}/distributed-oj-api:latest
-            JUDGE_IMAGE=ghcr.io/${{ github.repository_owner }}/distributed-oj-judge:latest
-            FRONTEND_IMAGE=ghcr.io/${{ github.repository_owner }}/distributed-oj-frontend:latest
-            SANDBOX_IMAGE=ghcr.io/${{ github.repository_owner }}/distributed-oj-sandbox:latest
+            API_IMAGE=ghcr.io/madhav15s/distributed-oj-api:latest
+            JUDGE_IMAGE=ghcr.io/madhav15s/distributed-oj-judge:latest
+            FRONTEND_IMAGE=ghcr.io/madhav15s/distributed-oj-frontend:latest
+            SANDBOX_IMAGE=ghcr.io/madhav15s/distributed-oj-sandbox:latest
             EOF
             docker compose --env-file .env --env-file .images.env pull
             docker compose --env-file .env --env-file .images.env up -d --remove-orphans
