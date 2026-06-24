@@ -1,0 +1,178 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: oj_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-oj_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oj_secret_password}
+      POSTGRES_DB: ${POSTGRES_DB:-online_judge}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-oj_user} -d ${POSTGRES_DB:-online_judge}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: oj_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: oj_rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-oj_rabbit}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-oj_rabbit_password}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  sandbox:
+    image: ${SANDBOX_IMAGE:-distributed-oj-sandbox:latest}
+    build:
+      context: ./judge/sandbox
+    command: ["true"]
+
+  api:
+    image: ${API_IMAGE:-distributed-oj-api:latest}
+    build:
+      context: ./api
+    container_name: oj_api
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./api:/app
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  result_service:
+    image: ${JUDGE_IMAGE:-distributed-oj-judge:latest}
+    build:
+      context: ./judge
+    container_name: oj_result_service
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: python result_service.py
+
+  judge_worker_1:
+    image: ${JUDGE_IMAGE:-distributed-oj-judge:latest}
+    build:
+      context: ./judge
+    container_name: oj_judge_1
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      WORKER_ID: worker-1
+    depends_on:
+      sandbox:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  judge_worker_2:
+    image: ${JUDGE_IMAGE:-distributed-oj-judge:latest}
+    build:
+      context: ./judge
+    container_name: oj_judge_2
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      WORKER_ID: worker-2
+    depends_on:
+      sandbox:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  judge_worker_3:
+    image: ${JUDGE_IMAGE:-distributed-oj-judge:latest}
+    build:
+      context: ./judge
+    container_name: oj_judge_3
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      WORKER_ID: worker-3
+    depends_on:
+      sandbox:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-distributed-oj-frontend:latest}
+    build:
+      context: ./frontend
+    container_name: oj_frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: http://localhost:8000/api
+      VITE_WS_URL: ws://localhost:8000
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  redis_data:
