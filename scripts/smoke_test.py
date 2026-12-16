@@ -41,6 +41,8 @@ PROGRAMS = [
     ("python", "MLE", "x = bytearray(900 * 1024 * 1024)\nprint(len(x))\n"),
     ("cpp", "MLE", "#include <vector>\n#include <cstdio>\nint main(){ std::vector<char> v(900u<<20, 1); printf(\"%d\\n\", v[7]); }\n"),
     ("java", "MLE", "public class Main { public static void main(String[] x) { long[] a = new long[400_000_000]; System.out.println(a.length); } }\n"),
+    # Heavy but within the limit: must not TLE on a throttled (e.g. 0.1 CPU) host.
+    ("python", "ACCEPTED", "for _ in range(12_000_000):\n    pass\na, b = map(int, input().split())\nprint(a + b)\n"),
     # ~99 KB source: larger than the 128 KB-per-variable env limit once base64 encoded.
     ("python", "ACCEPTED", "#" + "x" * 99_000 + "\na, b = map(int, input().split())\nprint(a + b)\n"),
     ("python", "ACCEPTED", "import sys\na, b = map(int, sys.stdin.read().split())\nprint(a + b, end='\\n\\n')  # trailing blank lines are ignored\n"),

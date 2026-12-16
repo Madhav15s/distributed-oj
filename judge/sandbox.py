@@ -145,6 +145,14 @@ def _workspace(memory_limit_mb: int):
     raise SandboxError(f"unknown JUDGE_EXECUTOR {config.JUDGE_EXECUTOR!r}")
 
 
+def wall_limit_ms(cpu_limit_ms: int) -> int:
+    """Wall-clock safety net for programs that block or sleep instead of
+    computing; scaled up when this container only gets a slice of a CPU.
+    Docker sandboxes get their own --cpus, so no scaling there."""
+    fraction = config.CPU_FRACTION if config.JUDGE_EXECUTOR == "subprocess" else 1.0
+    return int(cpu_limit_ms * 2 / fraction) + 1000
+
+
 def effective_time_limit_ms(language_config: dict, time_limit_ms: int) -> int:
     return int(time_limit_ms * language_config["time_factor"]) + language_config["time_extra_ms"]
 
@@ -188,7 +196,7 @@ def judge_submission(language: str, source_code: str, test_cases: list[dict], ti
     try:
         workspace.write_file(lang["filename"], source_code)
         if lang.get("compile"):
-            compiled = workspace.run(lang["compile"], "", config.COMPILE_CPU_MS, config.COMPILE_CPU_MS * 2, config.COMPILE_MEMORY_MB if lang["cap_address_space"] else 0)
+            compiled = workspace.run(lang["compile"], "", config.COMPILE_CPU_MS, wall_limit_ms(config.COMPILE_CPU_MS), config.COMPILE_MEMORY_MB if lang["cap_address_space"] else 0)
             if compiled["exit_code"] != 0:
                 message = compiled["stderr"] or compiled["stdout"]
                 if compiled["timed_out"]:
@@ -207,18 +215,20 @@ def judge_submission(language: str, source_code: str, test_cases: list[dict], ti
         max_memory_kb = 0
         isolation = None
         for index, case in enumerate(test_cases):
-            run = workspace.run(run_cmd, case["input"], limit_ms, limit_ms * 3 + 1000, as_cap_mb)
+            run = workspace.run(run_cmd, case["input"], limit_ms, wall_limit_ms(limit_ms), as_cap_mb)
             isolation = run.get("isolation")
             status = classify(run, case["expected_output"], limit_ms, memory_limit_mb, lang)
-            runtime_ms = min(run["cpu_ms"], limit_ms) if status == "TLE" else run["cpu_ms"]
+            # A run stopped by the wall-clock cap has no usable measurement.
+            runtime_ms = limit_ms if status == "TLE" else run["cpu_ms"]
+            memory_kb = run["max_rss_kb"] if status != "TLE" else 0
             max_runtime = max(max_runtime, runtime_ms)
-            max_memory_kb = max(max_memory_kb, run["max_rss_kb"])
+            max_memory_kb = max(max_memory_kb, memory_kb)
             results.append(
                 {
                     "test_case_id": str(case["id"]),
                     "status": status,
                     "runtime_ms": runtime_ms,
-                    "memory_used_mb": round(run["max_rss_kb"] / 1024, 2),
+                    "memory_used_mb": round(memory_kb / 1024, 2) if status != "TLE" else None,
                     "actual_output": run["stdout"][:5000],
                     "stderr": run["stderr"][:5000],
                 }

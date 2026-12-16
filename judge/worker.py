@@ -6,7 +6,7 @@ import time
 import pika
 import redis
 
-from config import JUDGE_QUEUE_NAME, RABBITMQ_URL, REDIS_URL, RESULT_QUEUE_NAME, WORKER_ID
+from config import CPU_FRACTION, JUDGE_EXECUTOR, JUDGE_QUEUE_NAME, RABBITMQ_URL, REDIS_URL, RESULT_QUEUE_NAME, WORKER_ID
 from db import claim_submission, fetch_submission_bundle
 from sandbox import judge_submission
 
@@ -92,6 +92,7 @@ def finish(channel, delivery_tag: int, result: dict | None) -> None:
 
 def main() -> None:
     redis_client = redis.from_url(REDIS_URL, decode_responses=True)
+    print(f"{WORKER_ID}: executor={JUDGE_EXECUTOR} cpu_fraction={CPU_FRACTION}", flush=True)
     while True:
         connection = connect_with_retry()
         channel = connection.channel()

@@ -26,5 +26,31 @@ RUNNER_PATH = os.getenv("RUNNER_PATH", str(Path(__file__).resolve().parent / "sa
 # Path of runner.py inside the Docker sandbox image.
 SANDBOX_RUNNER_PATH = "/opt/oj/runner.py"
 
+def _cpu_fraction() -> float:
+    """CPUs available to this container (e.g. 0.1 on Render's free tier).
+
+    Wall-clock caps are divided by this, so programs on a throttled CPU still
+    get their full CPU-time limit before the wall-clock safety net fires."""
+    override = os.getenv("JUDGE_CPU_FRACTION")
+    if override:
+        return float(override)
+    try:  # cgroup v2
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if quota != "max":
+            return min(1.0, int(quota) / int(period))
+    except (OSError, ValueError):
+        pass
+    try:  # cgroup v1
+        quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text())
+        period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text())
+        if quota > 0:
+            return min(1.0, quota / period)
+    except (OSError, ValueError):
+        pass
+    return 1.0
+
+
+CPU_FRACTION = max(0.05, _cpu_fraction())
+
 COMPILE_CPU_MS = int(os.getenv("COMPILE_CPU_MS", "15000"))
 COMPILE_MEMORY_MB = int(os.getenv("COMPILE_MEMORY_MB", "1024"))
