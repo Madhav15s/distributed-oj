@@ -16,8 +16,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1
 
 # Datastores (used when no external URL is configured) and the judge toolchains.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         postgresql-16 redis-server rabbitmq-server \
         python3 python3-venv gcc g++ libc6-dev openjdk-17-jdk-headless \
         ca-certificates \
