@@ -15,8 +15,17 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(60, alias="ACCESS_TOKEN_EXPIRE_MINUTES")
     frontend_origin: str = Field("http://localhost:3000", alias="FRONTEND_ORIGIN")
     rate_limit_submissions_per_minute: int = Field(20, alias="RATE_LIMIT_SUBMISSIONS_PER_MINUTE")
+    # Extra comma-separated CORS origins (the frontend origin is always allowed).
+    extra_cors_origins: str = Field("http://localhost:5173,http://localhost:3000", alias="CORS_ORIGINS")
+    # When set, the API also serves the built frontend from this directory.
+    static_dir: str | None = Field(None, alias="STATIC_DIR")
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    @property
+    def cors_origins(self) -> list[str]:
+        origins = [self.frontend_origin, *self.extra_cors_origins.split(",")]
+        return sorted({origin.strip().rstrip("/") for origin in origins if origin.strip()})
 
 
 @lru_cache

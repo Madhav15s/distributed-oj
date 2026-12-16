@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oj_secret_password}
       POSTGRES_DB: ${POSTGRES_DB:-online_judge}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
     command: redis-server --appendonly yes
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -41,8 +41,8 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-oj_rabbit}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-oj_rabbit_password}
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "ping"]
       interval: 15s
@@ -52,7 +52,7 @@ services:
   sandbox:
     image: ${SANDBOX_IMAGE:-distributed-oj-sandbox:latest}
     build:
-      context: ./judge/sandbox
+      context: ./judge/sandbox_image
     command: ["true"]
 
   api:
@@ -108,6 +108,8 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     security_opt:
@@ -129,6 +131,8 @@ services:
       sandbox:
         condition: service_completed_successfully
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -152,6 +156,8 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     security_opt:
@@ -165,9 +171,6 @@ services:
       context: ./frontend
     container_name: oj_frontend
     restart: unless-stopped
-    environment:
-      VITE_API_URL: http://localhost:8000/api
-      VITE_WS_URL: ws://localhost:8000
     ports:
       - "3000:80"
     depends_on:

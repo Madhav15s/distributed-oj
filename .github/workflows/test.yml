@@ -19,6 +19,9 @@ jobs:
           pip install -r api/requirements.txt
           pip install -r judge/requirements.txt
 
+      - name: Build the sandbox helper
+        run: sudo gcc -O2 -Wall -o /usr/local/bin/oj-exec judge/sandbox_image/oj-exec.c
+
       - name: Run Python tests
         env:
           PYTHONPATH: api:judge
@@ -32,11 +35,13 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: |
-          npm install
+          npm ci
           npm run build
 
       - name: Build Docker images
         run: |
           docker build -t distributed-oj-api ./api
           docker build -t distributed-oj-judge ./judge
-          docker build -t distributed-oj-sandbox ./judge/sandbox
+          docker build -t distributed-oj-sandbox ./judge/sandbox_image
+          docker build -t distributed-oj-frontend ./frontend
+          docker build -f deploy/huggingface/Dockerfile -t distributed-oj-space .

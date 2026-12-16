@@ -28,7 +28,7 @@ function AuthShell({ mode }) {
       <h1 className="mb-5 text-2xl font-semibold">{mode === "register" ? "Create account" : "Login"}</h1>
       <form onSubmit={submit} className="panel space-y-4">
         <label className="field">
-          <span>Username or email</span>
+          <span>{mode === "register" ? "Username" : "Username or email"}</span>
           <input value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value })} required />
         </label>
         {mode === "register" && (
@@ -39,7 +39,7 @@ function AuthShell({ mode }) {
         )}
         <label className="field">
           <span>Password</span>
-          <input type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required />
+          <input type="password" minLength={mode === "register" ? 8 : undefined} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required />
         </label>
         {error && <p className="text-sm text-rose-700">{error}</p>}
         <button className="button-primary w-full" type="submit">

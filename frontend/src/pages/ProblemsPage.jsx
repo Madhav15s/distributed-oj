@@ -2,18 +2,32 @@ import { Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api } from "../api/client";
+import { api, unwrapError } from "../api/client";
 
 export default function ProblemsPage() {
   const [problems, setProblems] = useState([]);
   const [difficulty, setDifficulty] = useState("");
   const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams();
     if (difficulty) params.set("difficulty", difficulty);
-    if (search) params.set("search", search);
-    api.get(`/problems?${params}`).then((response) => setProblems(response.data));
+    if (search.trim()) params.set("search", search.trim());
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setLoading(true);
+      api
+        .get(`/problems?${params}`)
+        .then((response) => !cancelled && (setProblems(response.data), setError("")))
+        .catch((err) => !cancelled && setError(unwrapError(err)))
+        .finally(() => !cancelled && setLoading(false));
+    }, 250); // debounce typing
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [difficulty, search]);
 
   return (
@@ -43,6 +57,20 @@ export default function ProblemsPage() {
             </tr>
           </thead>
           <tbody>
+            {error && (
+              <tr>
+                <td colSpan={3} className="text-rose-700">
+                  {error}
+                </td>
+              </tr>
+            )}
+            {!error && !loading && problems.length === 0 && (
+              <tr>
+                <td colSpan={3} className="text-zinc-500">
+                  No problems found.
+                </td>
+              </tr>
+            )}
             {problems.map((problem) => (
               <tr key={problem.id}>
                 <td>

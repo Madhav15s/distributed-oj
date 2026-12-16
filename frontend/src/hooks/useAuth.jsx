@@ -9,6 +9,16 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const onLogout = () => setUser(null);
+    window.addEventListener("oj:logout", onLogout);
+    return () => window.removeEventListener("oj:logout", onLogout);
+  }, []);
+
+  useEffect(() => {
+    if (!localStorage.getItem("oj_token")) {
+      setLoading(false);
+      return;
+    }
     api
       .get("/auth/me")
       .then((response) => setUser(response.data))

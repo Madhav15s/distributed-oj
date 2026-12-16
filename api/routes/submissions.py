@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from core.dependencies import get_current_user
 from database import get_db
-from models.enums import VerdictStatus
+from models.enums import UserRole, VerdictStatus
 from models.problem import Problem
 from models.submission import Submission
 from models.user import User
@@ -23,7 +23,7 @@ def create_submission(payload: SubmissionCreate, db: Session = Depends(get_db), 
     if not allow_submission(current_user.id):
         raise HTTPException(status_code=429, detail="Submission rate limit exceeded")
     problem = db.get(Problem, payload.problem_id)
-    if not problem or not problem.is_published:
+    if not problem or (not problem.is_published and current_user.role != UserRole.admin):
         raise HTTPException(status_code=404, detail="Problem not found")
     submission = Submission(
         user_id=current_user.id,
@@ -76,6 +76,6 @@ def list_my_submissions(
 @router.get("/{submission_id}", response_model=SubmissionRead)
 def get_submission(submission_id: UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> Submission:
     submission = db.scalar(select(Submission).options(selectinload(Submission.test_case_results)).where(Submission.id == submission_id))
-    if not submission or submission.user_id != current_user.id:
+    if not submission or (submission.user_id != current_user.id and current_user.role != UserRole.admin):
         raise HTTPException(status_code=404, detail="Submission not found")
     return submission

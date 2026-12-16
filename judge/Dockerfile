@@ -6,7 +6,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends docker.io docker-cli && rm -rf /var/lib/apt/lists/*
+# Only the Docker CLI is needed (the daemon is the host's, via the mounted
+# socket). Copying the static binary avoids pulling the daemon in via apt.
+COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

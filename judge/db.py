@@ -1,4 +1,5 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 
 import psycopg2
 from psycopg2.extras import RealDictCursor, execute_values
@@ -6,12 +7,19 @@ from psycopg2.extras import RealDictCursor, execute_values
 from config import DATABASE_URL
 
 
-def connect():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+@contextmanager
+def transaction() -> Iterator:
+    """Yield a cursor; commit on success, roll back on error, always close."""
+    conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    try:
+        with conn, conn.cursor() as cur:
+            yield cur
+    finally:
+        conn.close()
 
 
 def fetch_submission_bundle(submission_id: str) -> dict:
-    with connect() as conn, conn.cursor() as cur:
+    with transaction() as cur:
         cur.execute(
             """
             SELECT s.id, s.source_code, s.language, s.user_id, p.id AS problem_id,
@@ -38,13 +46,25 @@ def fetch_submission_bundle(submission_id: str) -> dict:
         return submission
 
 
-def mark_running(submission_id: str, worker_id: str) -> None:
-    with connect() as conn, conn.cursor() as cur:
-        cur.execute("UPDATE submissions SET status = 'RUNNING', worker_id = %s WHERE id = %s", (worker_id, submission_id))
+def claim_submission(submission_id: str, worker_id: str) -> bool:
+    """Mark the submission RUNNING unless it already has a final verdict.
+
+    RUNNING is claimable too: that happens when a worker died mid-job and
+    RabbitMQ redelivered the message."""
+    with transaction() as cur:
+        cur.execute(
+            """
+            UPDATE submissions SET status = 'RUNNING', worker_id = %s
+            WHERE id = %s AND status IN ('PENDING', 'QUEUED', 'RUNNING')
+            RETURNING id
+            """,
+            (worker_id, submission_id),
+        )
+        return cur.fetchone() is not None
 
 
 def persist_result(result: dict) -> None:
-    with connect() as conn, conn.cursor() as cur:
+    with transaction() as cur:
         cur.execute("DELETE FROM test_case_results WHERE submission_id = %s", (result["submission_id"],))
         rows: Iterable[tuple] = [
             (
@@ -96,7 +116,7 @@ def persist_result(result: dict) -> None:
 
 
 def accepted_count(user_id: str) -> int:
-    with connect() as conn, conn.cursor() as cur:
+    with transaction() as cur:
         cur.execute(
             """
             SELECT COUNT(DISTINCT problem_id) AS accepted_count

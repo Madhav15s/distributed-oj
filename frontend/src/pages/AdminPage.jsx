@@ -28,8 +28,8 @@ export default function AdminPage() {
     event.preventDefault();
     setMessage("");
     try {
-      await api.post("/problems", form);
-      setMessage("Problem created.");
+      const { data } = await api.post("/problems", form);
+      setMessage(`Problem created: /problems/${data.slug}`);
     } catch (err) {
       setMessage(unwrapError(err));
     }
@@ -46,20 +46,29 @@ export default function AdminPage() {
           </label>
           <label className="field">
             <span>Slug</span>
-            <input value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value })} required />
+            <input value={form.slug} pattern="[a-z0-9]+(-[a-z0-9]+)*" title="lowercase letters, digits and single hyphens" onChange={(event) => setForm({ ...form, slug: event.target.value })} required />
           </label>
           <label className="field">
             <span>Description</span>
             <textarea rows={8} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} required />
           </label>
           <div className="grid grid-cols-3 gap-3">
-            <select value={form.difficulty} onChange={(event) => setForm({ ...form, difficulty: event.target.value })}>
-              <option value="EASY">Easy</option>
-              <option value="MEDIUM">Medium</option>
-              <option value="HARD">Hard</option>
-            </select>
-            <input type="number" value={form.time_limit_ms} onChange={(event) => setForm({ ...form, time_limit_ms: Number(event.target.value) })} />
-            <input type="number" value={form.memory_limit_mb} onChange={(event) => setForm({ ...form, memory_limit_mb: Number(event.target.value) })} />
+            <label className="field">
+              <span>Difficulty</span>
+              <select value={form.difficulty} onChange={(event) => setForm({ ...form, difficulty: event.target.value })}>
+                <option value="EASY">Easy</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="HARD">Hard</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Time limit (ms)</span>
+              <input type="number" min={100} max={30000} value={form.time_limit_ms} onChange={(event) => setForm({ ...form, time_limit_ms: Number(event.target.value) })} />
+            </label>
+            <label className="field">
+              <span>Memory (MB)</span>
+              <input type="number" min={32} max={2048} value={form.memory_limit_mb} onChange={(event) => setForm({ ...form, memory_limit_mb: Number(event.target.value) })} />
+            </label>
           </div>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={form.is_published} onChange={(event) => setForm({ ...form, is_published: event.target.checked })} />
@@ -77,7 +86,7 @@ export default function AdminPage() {
                 </label>
               </div>
               <textarea rows={4} placeholder="Input" value={testCase.input} onChange={(event) => setCase(index, { input: event.target.value })} />
-              <textarea rows={4} placeholder="Expected output" value={testCase.expected_output} onChange={(event) => setCase(index, { expected_output: event.target.value })} />
+              <textarea rows={4} placeholder="Expected output" required value={testCase.expected_output} onChange={(event) => setCase(index, { expected_output: event.target.value })} />
             </div>
           ))}
           <button type="button" className="button-secondary" onClick={() => setForm({ ...form, test_cases: [...form.test_cases, { ...emptyCase, order_index: form.test_cases.length + 1 }] })}>

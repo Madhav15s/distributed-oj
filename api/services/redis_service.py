@@ -1,4 +1,5 @@
 import json
+import logging
 from uuid import UUID
 
 import redis
@@ -7,8 +8,16 @@ import redis.asyncio as aioredis
 from core.config import settings
 
 
+logger = logging.getLogger(__name__)
+LEADERBOARD_KEY = "leaderboard:global"
+_client: redis.Redis | None = None
+
+
 def get_redis() -> redis.Redis:
-    return redis.from_url(settings.redis_url, decode_responses=True)
+    global _client
+    if _client is None:
+        _client = redis.from_url(settings.redis_url, decode_responses=True, socket_timeout=5)
+    return _client
 
 
 def get_async_redis() -> aioredis.Redis:
@@ -16,11 +25,15 @@ def get_async_redis() -> aioredis.Redis:
 
 
 def allow_submission(user_id: UUID) -> bool:
-    client = get_redis()
     key = f"rate:submit:{user_id}"
-    count = client.incr(key)
-    if count == 1:
-        client.expire(key, 60)
+    try:
+        pipe = get_redis().pipeline()
+        pipe.incr(key)
+        pipe.expire(key, 60, nx=True)
+        count, _ = pipe.execute()
+    except redis.RedisError:
+        logger.warning("rate limiter unavailable; allowing submission")
+        return True
     return count <= settings.rate_limit_submissions_per_minute
 
 
@@ -28,7 +41,21 @@ def publish_submission_event(submission_id: str, payload: dict) -> None:
     get_redis().publish(f"submission:{submission_id}", json.dumps(payload))
 
 
-def leaderboard_top(limit: int = 50) -> list[dict]:
-    client = get_redis()
-    rows = client.zrevrange("leaderboard:global", 0, limit - 1, withscores=True)
-    return [{"user_id": user_id, "accepted_count": int(score), "rank": index + 1} for index, (user_id, score) in enumerate(rows)]
+def leaderboard_top(limit: int = 50) -> list[dict] | None:
+    """Top users by accepted problems; ties broken by user id. None if Redis is down."""
+    try:
+        rows = get_redis().zrevrange(LEADERBOARD_KEY, 0, limit - 1, withscores=True)
+    except redis.RedisError:
+        return None
+    return [{"user_id": user_id, "accepted_count": int(score)} for user_id, score in rows]
+
+
+def leaderboard_replace(counts: dict[str, int]) -> None:
+    try:
+        pipe = get_redis().pipeline()
+        pipe.delete(LEADERBOARD_KEY)
+        if counts:
+            pipe.zadd(LEADERBOARD_KEY, counts)
+        pipe.execute()
+    except redis.RedisError:
+        logger.warning("could not rebuild leaderboard cache")
