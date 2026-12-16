@@ -1,8 +1,26 @@
 # Distributed Online Judge
 
-An online judge for **Python 3, C++17 and Java 17**: FastAPI, PostgreSQL, Redis, RabbitMQ, horizontally scalable judge workers, sandboxed execution and a React/Monaco frontend with live verdicts over WebSockets.
+[![Live demo](https://img.shields.io/badge/live%20demo-distributed--oj.onrender.com-2ea44f)](https://distributed-oj.onrender.com)
+[![Tests](https://github.com/madhav15s/distributed-oj/actions/workflows/test.yml/badge.svg)](https://github.com/madhav15s/distributed-oj/actions/workflows/test.yml)
+![Python](https://img.shields.io/badge/python-3.12-3776AB)
+![React](https://img.shields.io/badge/react-18-61DAFB)
 
-**Live demo:** https://distributed-oj.onrender.com (free tier: the first request after 15 idle minutes takes about a minute while the app wakes up)
+A distributed online judge for **Python 3, C++17 and Java 17**. Submissions flow through a message queue to horizontally scalable judge workers, run in an isolated sandbox, and stream their verdicts back to the browser in real time.
+
+**Live demo: [distributed-oj.onrender.com](https://distributed-oj.onrender.com)**
+
+> Hosted on free tiers: after 15 idle minutes the first request takes about a minute while the service wakes up.
+
+## Features
+
+- **Three languages** with a Monaco code editor: Python 3, C++17 and Java 17
+- **Accurate verdicts:** Accepted, Wrong Answer, Compile Error, Runtime Error, Time Limit Exceeded and Memory Limit Exceeded, based on each program's own CPU time and peak memory
+- **Live results** over WebSockets, including per-test progress while a submission is judged
+- **Isolated execution:** a fresh Docker container per submission, or a Landlock-confined process where Docker is unavailable
+- **Scalable design:** RabbitMQ distributes jobs across any number of judge workers; redelivered jobs are handled idempotently
+- **Leaderboard** cached in Redis and rebuilt from PostgreSQL when needed
+- **Admin panel** for creating problems with sample and hidden test cases
+- **Rate limiting** on submissions and JWT authentication
 
 ## Architecture
 
@@ -22,97 +40,100 @@ flowchart LR
     C -- "pub/sub" --> A
 ```
 
+1. The browser submits code to `POST /api/submissions`. The API stores it as `PENDING`, publishes a durable job to RabbitMQ and returns the submission id.
+2. The browser opens `/ws/submissions/{id}`. The server subscribes to Redis *before* reading the stored state, so a verdict that finishes before the socket connects is never lost; if the socket drops, the client falls back to polling.
+3. A judge worker claims the job, compiles the source once, runs every test case in the sandbox and streams progress events.
+4. The result service stores the verdict and per-test results, updates the leaderboard and publishes the final event, which the API forwards to the browser.
+
 ## Results
 
-Measured on the live Render deployment (free tier, 0.15 CPU, 512 MB) with `scripts/smoke_test.py`. Times are CPU time; memory is peak RSS.
+Measured on the live deployment (Render free tier: 0.15 CPU, 512 MB) with [`scripts/smoke_test.py`](scripts/smoke_test.py). Times are CPU time; memory is peak resident memory.
 
 | Scenario | Python 3 | C++17 | Java 17 |
-|---|---|---|---|
-| Correct solution (Accepted) | 16 ms / 8.8 MB | 2 ms / 3.4 MB | 99 ms / 35.7 MB |
-| Wrong answer detected | ✓ | not tested | not tested |
-| Compile error detected | ✓ | ✓ | ✓ |
-| Runtime error detected | ✓ | ✓ | not tested |
-| Time limit (2 s) enforced | ✓ | ✓ | not tested |
-| Memory limit (256 MB) enforced | ✓ | ✓ | ✓ |
+|---|:---:|:---:|:---:|
+| Accepted solution (time / memory) | 11 ms / 8.9 MB | 1 ms / 3.7 MB | 96 ms / 35.8 MB |
+| Wrong Answer detected | ✓ | ✓ | ✓ |
+| Compile Error detected | ✓ | ✓ | ✓ |
+| Runtime Error detected | ✓ | ✓ | ✓ |
+| Time limit enforced (2 s; 3.5 s for Java) | ✓ | ✓ | ✓ |
+| Memory limit enforced (256 MB) | ✓ | ✓ | ✓ |
 
-All 19 end-to-end checks pass, including a 99 KB source file, a late WebSocket subscriber and the leaderboard update. A submission that tried to read secrets, open the databases' files, connect to the databases or the internet, write outside its workspace and signal other processes was blocked in every attempt. A CPU-heavy but valid program (727 ms of CPU) is accepted even on the throttled 0.15 CPU instance.
+All 23 end-to-end checks pass, including a 99 KB source file, a WebSocket client that connects after judging has finished, and the leaderboard update. In a security test, a submission that tried to read secrets, open database files, connect to the databases or the internet, write outside its workspace and signal other processes was blocked in every attempt.
 
-## Run locally (Docker Compose)
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, Vite, Tailwind CSS, Monaco Editor |
+| API | FastAPI, SQLAlchemy, Pydantic, JWT authentication |
+| Messaging | RabbitMQ (durable queues with a dead-letter queue) |
+| Data | PostgreSQL, Redis (leaderboard, rate limiting, pub/sub) |
+| Judge | Python workers, Docker or Landlock sandbox, rlimits |
+| Deployment | Docker Compose (local), Render + Neon + CloudAMQP (hosted) |
+| CI | GitHub Actions: unit tests, frontend build, all Docker images |
+
+## Getting started
+
+Requirements: Docker with Docker Compose.
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
 
-- App: http://localhost:3000 (nginx serves the frontend and proxies `/api` and `/ws`)
-- API docs: http://localhost:8000/docs
-- RabbitMQ UI: http://localhost:15672
+| Service | URL |
+|---|---|
+| Application | http://localhost:3000 |
+| API documentation (Swagger) | http://localhost:8000/docs |
+| RabbitMQ management | http://localhost:15672 |
 
-Seed admin: `admin` / `admin123` (local only; the hosted deployment replaces it, see below).
-
-The seeded problem is `Sum Two Integers`. An accepted Python solution:
+Sign in with the local seed account `admin` / `admin123` and open **Sum Two Integers**. An accepted Python solution:
 
 ```python
 a, b = map(int, input().split())
 print(a + b)
 ```
 
-After changing `docker/init.sql`, reset the database with `docker compose down -v`.
+After editing `docker/init.sql`, reset the database with `docker compose down -v`. For frontend development, run `npm run dev` in `frontend/`; Vite proxies `/api` and `/ws` to `http://localhost:8000`.
 
-For frontend development, run `npm run dev` in `frontend/` (port 3000); Vite proxies `/api` and `/ws` to `http://localhost:8000`.
+## How judging works
 
-## Architecture
+- **Compile once** per submission (`g++ -O2 -std=c++17`, `javac`, or a Python syntax check). A failure returns `CE` with the compiler output.
+- **Run each test case** through [`runner.py`](judge/sandbox_image/runner.py), which applies resource limits (CPU, address space, processes, output size, open files) and measures the program through a small C helper, [`oj-exec`](judge/sandbox_image/oj-exec.c):
+  - **Time** is the program's CPU time, so container start-up and other workers' load do not count. Java receives `1.5 × limit + 500 ms` for JVM start-up. A wall-clock safety net stops programs that sleep or block, scaled to the CPU share of the host.
+  - **Memory** is the program's peak resident memory. Python and C++ run under an address-space cap; Java runs with `-Xmx<limit>`, and `OutOfMemoryError` is reported as `MLE`.
+- **Output comparison** ignores trailing whitespace and trailing blank lines. The first failing test decides the verdict.
 
-1. The browser submits code to `POST /api/submissions`.
-2. FastAPI stores the submission as `PENDING`, publishes a durable RabbitMQ job (`QUEUED`) and returns its id.
-3. The browser opens `/ws/submissions/{id}`. The server subscribes to Redis first and then sends the stored state, so a verdict that finished before the socket connected is never lost. If the socket drops, the client polls the REST API.
-4. A judge worker claims the job (idempotently: redelivered jobs for finished submissions are skipped), marks it `RUNNING`, compiles once, runs every test case and streams progress events.
-5. The worker publishes the verdict to `result_queue`; the result service stores it with per-test results, updates the Redis leaderboard and publishes the final event.
-
-Judging runs in a background thread so the RabbitMQ heartbeat keeps flowing during long test suites.
-
-## How a submission is judged
-
-- **Compile once** (`g++ -O2 -std=c++17`, `javac`, or a Python syntax check). Failures give `CE` with the compiler output.
-- **Run each test** through `judge/sandbox_image/runner.py`, which sets rlimits (CPU, address space, processes, file size, open files) and measures the program itself via the small `oj-exec` helper:
-  - **Time** is CPU time (user + sys) of the program, so container start-up and other workers don't count. Java gets `1.5 × limit + 500 ms` for JVM start-up. Sleeping programs are stopped by a wall-clock cap (`3 × limit + 1 s`).
-  - **Memory** is the program's peak RSS. Python and C++ run under an address-space cap. Java runs with `-Xmx<limit>` and `OutOfMemoryError` means `MLE`.
-- **Verdicts:** `ACCEPTED`, `WRONG_ANSWER` (trailing whitespace and blank lines are ignored), `TLE`, `MLE`, `RE`, `CE`, `SYSTEM_ERROR`. The first failing test decides the verdict.
-
-### Executors
+### Sandbox modes
 
 | `JUDGE_EXECUTOR` | Isolation | Used by |
 |---|---|---|
-| `docker` (default) | A fresh container per submission: `--network none`, read-only root, tmpfs workspace, memory/CPU/PID limits, all capabilities dropped, non-root user | Docker Compose |
-| `subprocess` | Runs on the judge host with rlimits, a scrubbed environment and [Landlock](https://docs.kernel.org/userspace-api/landlock.html): read-only system paths, read/write only in its own workspace, no TCP (kernel ≥ 6.7), no signals to other processes (kernel ≥ 6.12) | Hugging Face deployment |
+| `docker` (default) | A new container per submission: no network, read-only root filesystem, tmpfs workspace, memory/CPU/process limits, all capabilities dropped, non-root user | Docker Compose |
+| `subprocess` | Runs on the judge host with resource limits, an empty environment and [Landlock](https://docs.kernel.org/userspace-api/landlock.html): read-only system paths, read/write only in its own workspace, no TCP connections and no signals to other processes | Hosted deployment |
 
-`SANDBOX_LANDLOCK=required` makes subprocess mode refuse to run code when the kernel lacks Landlock.
+With `SANDBOX_LANDLOCK=required`, subprocess mode refuses to run code if the kernel does not support Landlock.
 
-## Deployment (Render free tier)
+## Deployment
 
-`deploy/standalone/Dockerfile` builds one image that runs the API (which also serves the built frontend), the result service and the judge workers under `deploy/standalone/launcher.py`. It also starts PostgreSQL, Redis and RabbitMQ on `127.0.0.1` for any of `DATABASE_URL`, `REDIS_URL` or `RABBITMQ_URL` that is not set, so the same image runs fully self-contained on any Docker host.
+[`deploy/standalone/Dockerfile`](deploy/standalone/Dockerfile) builds a single image that runs the API (which also serves the frontend), the result service and the judge workers under [`launcher.py`](deploy/standalone/launcher.py). Any of PostgreSQL, Redis or RabbitMQ without an external URL is started inside the container, so the same image also runs fully self-contained on any Docker host.
 
-`render.yaml` deploys it on free tiers:
+The live demo uses free tiers only:
 
-| Piece | Service (free tier) |
+| Component | Service |
 |---|---|
-| Web service (API, frontend, 1 judge worker) | Render free web service, 512 MB, sleeps after 15 min idle |
-| Redis | Runs inside the container (only this service uses it; data is disposable) |
-| PostgreSQL | [Neon](https://neon.tech) free project |
-| RabbitMQ | [CloudAMQP](https://www.cloudamqp.com) free "Little Lemur" instance |
+| Application, Redis, judge worker | Render free web service ([`render.yaml`](render.yaml)) |
+| PostgreSQL | Neon |
+| RabbitMQ | CloudAMQP |
 
-1. Create a Neon project and copy its connection string (`postgresql://...?sslmode=require`).
-2. Create a CloudAMQP free instance and copy its AMQP URL (`amqps://...`).
-3. In Render choose **New → Blueprint**, pick this repository, and fill in `DATABASE_URL`, `RABBITMQ_URL` and `ADMIN_PASSWORD` when prompted. `SECRET_KEY` is generated.
+To deploy your own copy:
 
-The schema and seed problem are applied on first boot. The seeded `admin` account takes `ADMIN_PASSWORD`; without it, admin login stays locked (the local default `admin123` is never active in a deployment).
+1. Create a free [Neon](https://neon.tech) project and copy its connection string.
+2. Create a free [CloudAMQP](https://www.cloudamqp.com) instance and copy its AMQP URL.
+3. In [Render](https://render.com), choose **New → Blueprint**, select this repository, and enter `DATABASE_URL`, `RABBITMQ_URL` and `ADMIN_PASSWORD` when prompted.
 
-Notes:
-- The subprocess sandbox requires Landlock (`SANDBOX_LANDLOCK=required`). If the host kernel lacks it, submissions fail with a clear `SYSTEM_ERROR` instead of running unconfined. The startup log line `sandbox isolation probe` shows the kernel's Landlock ABI version.
-- On 512 MB, keep Java problems at a memory limit of 128 MB or less: the JVM's own overhead counts toward the instance's memory.
-- `scripts/deploy_hf_space.py` deploys the same image to a Hugging Face Docker Space (needs a PRO plan).
+The database schema and the sample problem are created on first start. The `admin` account uses `ADMIN_PASSWORD`; the local default password is never active in a deployment. On a 512 MB instance, keep Java problems at a memory limit of 128 MB or less.
 
-## Tests
+## Testing
 
 ```bash
 pip install -r api/requirements.txt -r judge/requirements.txt
@@ -120,20 +141,40 @@ gcc -O2 -o /usr/local/bin/oj-exec judge/sandbox_image/oj-exec.c   # optional: ex
 PYTHONPATH=api:judge SECRET_KEY=test pytest api/tests judge/tests
 ```
 
-End-to-end check of a running deployment (every verdict in every language, the WebSocket race and the leaderboard):
+End-to-end test against a running instance (every verdict in every language, the WebSocket race and the leaderboard):
 
 ```bash
 pip install httpx websockets
 python scripts/smoke_test.py --base-url http://localhost:3000
 ```
 
-## Main API
+## API reference
 
-- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
-- `GET /api/problems`, `GET /api/problems/{slug}`
-- `POST /api/problems`, `PATCH /api/problems/{problem_id}`, `DELETE /api/problems/{problem_id}` (admin)
-- `POST /api/admin/problems/{problem_id}/test-cases`, `DELETE /api/admin/test-cases/{id}`, `GET /api/admin/submissions` (admin)
-- `POST /api/submissions`, `GET /api/submissions`, `GET /api/submissions/{submission_id}`
-- `GET /api/leaderboard`
-- `GET /health`
-- `WS /ws/submissions/{submission_id}`
+Interactive documentation is available at `/docs` on a local instance.
+
+| Method | Endpoint | Access |
+|---|---|---|
+| `POST` | `/api/auth/register`, `/api/auth/login` | Public |
+| `GET` | `/api/auth/me` | User |
+| `GET` | `/api/problems`, `/api/problems/{slug}` | Public |
+| `POST` `PATCH` `DELETE` | `/api/problems`, `/api/problems/{id}` | Admin |
+| `POST` `DELETE` | `/api/admin/problems/{id}/test-cases`, `/api/admin/test-cases/{id}` | Admin |
+| `GET` | `/api/admin/submissions` | Admin |
+| `POST` `GET` | `/api/submissions`, `/api/submissions/{id}` | User |
+| `GET` | `/api/leaderboard` | Public |
+| `GET` | `/health` | Public |
+| `WS` | `/ws/submissions/{id}` | Public |
+
+## Project structure
+
+```
+api/                  FastAPI application: routes, models, schemas, WebSocket
+judge/                Judge worker, result service, sandbox and language settings
+  sandbox_image/      Sandbox container image, runner.py and the oj-exec helper
+frontend/             React single-page application
+docker/init.sql       Database schema and seed data
+deploy/standalone/    Single-container image and process launcher
+scripts/              End-to-end smoke test and deployment helpers
+docker-compose.yml    Local multi-container setup
+render.yaml           Render deployment blueprint
+```
