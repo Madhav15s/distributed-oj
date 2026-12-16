@@ -2,6 +2,41 @@
 
 An online judge for **Python 3, C++17 and Java 17**: FastAPI, PostgreSQL, Redis, RabbitMQ, horizontally scalable judge workers, sandboxed execution and a React/Monaco frontend with live verdicts over WebSockets.
 
+**Live demo:** https://distributed-oj.onrender.com (free tier: the first request after 15 idle minutes takes about a minute while the app wakes up)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B["Browser<br/>React + Monaco"] -- "REST /api" --> A["FastAPI API"]
+    A <-- "WebSocket /ws<br/>live verdicts" --> B
+    A -- "SQL" --> P[("PostgreSQL")]
+    A -- "publish job" --> Q[["RabbitMQ<br/>submission_queue"]]
+    Q --> W["Judge workers 1..N"]
+    W -- "compile once,<br/>run each test" --> S["Sandbox<br/>Docker container or<br/>Landlock subprocess"]
+    W -- "progress events" --> C[("Redis")]
+    W -- "verdict" --> R[["RabbitMQ<br/>result_queue"]]
+    R --> RS["Result service"]
+    RS -- "store verdict" --> P
+    RS -- "leaderboard + verdict event" --> C
+    C -- "pub/sub" --> A
+```
+
+## Results
+
+Measured on the live Render deployment (free tier, 0.15 CPU, 512 MB) with `scripts/smoke_test.py`. Times are CPU time; memory is peak RSS.
+
+| Scenario | Python 3 | C++17 | Java 17 |
+|---|---|---|---|
+| Correct solution (Accepted) | 16 ms / 8.8 MB | 2 ms / 3.4 MB | 99 ms / 35.7 MB |
+| Wrong answer detected | ✓ | not tested | not tested |
+| Compile error detected | ✓ | ✓ | ✓ |
+| Runtime error detected | ✓ | ✓ | not tested |
+| Time limit (2 s) enforced | ✓ | ✓ | not tested |
+| Memory limit (256 MB) enforced | ✓ | ✓ | ✓ |
+
+All 19 end-to-end checks pass, including a 99 KB source file, a late WebSocket subscriber and the leaderboard update. A submission that tried to read secrets, open the databases' files, connect to the databases or the internet, write outside its workspace and signal other processes was blocked in every attempt. A CPU-heavy but valid program (727 ms of CPU) is accepted even on the throttled 0.15 CPU instance.
+
 ## Run locally (Docker Compose)
 
 ```bash
