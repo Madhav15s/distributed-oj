@@ -62,7 +62,7 @@ Judging runs in a background thread so the RabbitMQ heartbeat keeps flowing duri
 | Piece | Service (free tier) |
 |---|---|
 | Web service (API, frontend, 1 judge worker) | Render free web service, 512 MB, sleeps after 15 min idle |
-| Redis | Render Key Value (free, created by the Blueprint) |
+| Redis | Runs inside the container (only this service uses it; data is disposable) |
 | PostgreSQL | [Neon](https://neon.tech) free project |
 | RabbitMQ | [CloudAMQP](https://www.cloudamqp.com) free "Little Lemur" instance |
 

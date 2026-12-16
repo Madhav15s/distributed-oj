@@ -157,6 +157,47 @@ def _uid_task_count(uid: int) -> int:
     return count
 
 
+def _can_fork_with_nproc(limit: int) -> bool:
+    """Whether a process with RLIMIT_NPROC=limit can still fork."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            resource.setrlimit(resource.RLIMIT_NPROC, (limit, limit))
+            child = os.fork()
+        except OSError:
+            os._exit(1)
+        if child == 0:
+            os._exit(0)
+        os.waitpid(child, 0)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status) == 0
+
+
+def kernel_task_count(uid: int) -> int:
+    """Tasks the kernel charges to this uid for RLIMIT_NPROC.
+
+    Usually equal to what /proc shows, but on some hosts (e.g. Render) the uid
+    is shared with processes outside this container's PID namespace, which
+    /proc cannot see. Measured with test forks: fork succeeds iff count < limit.
+    """
+    visible = _uid_task_count(uid)
+    if _can_fork_with_nproc(visible + 2):
+        return visible + 1  # + the probe child itself
+    low, high = visible + 2, max(visible * 2, 1024)
+    while not _can_fork_with_nproc(high):
+        low, high = high, high * 2
+        if high > 1 << 24:
+            raise RuntimeError("could not measure the process count for RLIMIT_NPROC")
+    while low < high:  # smallest limit that still allows a fork
+        middle = (low + high) // 2
+        if _can_fork_with_nproc(middle):
+            high = middle
+        else:
+            low = middle + 1
+    return low - 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cwd")
@@ -170,7 +211,8 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.probe:
-        print(json.dumps({"landlock_abi": landlock_abi()}))
+        uid = os.getuid()
+        print(json.dumps({"landlock_abi": landlock_abi(), "visible_tasks": _uid_task_count(uid), "kernel_tasks": kernel_task_count(uid)}))
         return 0
 
     cmd = args.cmd[1:] if args.cmd and args.cmd[0] == "--" else args.cmd
@@ -187,7 +229,7 @@ def main() -> int:
     uid = os.getuid()
     # RLIMIT_NPROC counts every task of this uid, so allow a margin on top of
     # what already runs (other workers, services sharing the uid).
-    nproc_limit = _uid_task_count(uid) + args.max_processes
+    nproc_limit = kernel_task_count(uid) + args.max_processes
     # Backstop only: the verdict compares measured CPU time with the limit, so
     # the kernel limit sits a second above it to guarantee the overrun is visible.
     cpu_seconds = math.ceil(args.cpu_ms / 1000) + 1
