@@ -1,0 +1,37 @@
+# Render Blueprint: free web service + free Key Value (Redis-compatible).
+# PostgreSQL comes from Neon and RabbitMQ from CloudAMQP (both free tiers);
+# Render asks for their connection strings when the Blueprint is created.
+services:
+  - type: web
+    name: distributed-oj
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/standalone/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Neon connection string (postgresql://...?sslmode=require)
+      - key: RABBITMQ_URL
+        sync: false # CloudAMQP AMQP URL (amqps://...)
+      - key: ADMIN_PASSWORD
+        sync: false # password for the seeded "admin" account
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: distributed-oj-cache
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      # 512 MB instance: one worker keeps compile + run within memory.
+      - key: JUDGE_WORKERS
+        value: "1"
+      - key: SANDBOX_LANDLOCK
+        value: required
+
+  - type: keyvalue
+    name: distributed-oj-cache
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # reachable only from this account's Render services

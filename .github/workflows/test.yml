@@ -44,4 +44,4 @@ jobs:
           docker build -t distributed-oj-judge ./judge
           docker build -t distributed-oj-sandbox ./judge/sandbox_image
           docker build -t distributed-oj-frontend ./frontend
-          docker build -f deploy/huggingface/Dockerfile -t distributed-oj-space .
+          docker build -f deploy/standalone/Dockerfile -t distributed-oj-space .

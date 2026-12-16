@@ -1,5 +1,5 @@
-# All-in-one image for Hugging Face Spaces (Docker SDK).
-# Build context: repository root. The Space repo has this file at its root.
+# All-in-one image: Render (render.yaml), Hugging Face Spaces, or any Docker host.
+# Build context: repository root.
 
 FROM node:22-alpine AS frontend
 WORKDIR /src
@@ -15,12 +15,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# Datastores, the three judge toolchains and tini (reaps orphaned processes).
+# Datastores (used when no external URL is configured) and the judge toolchains.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         postgresql-16 redis-server rabbitmq-server \
         python3 python3-venv gcc g++ libc6-dev openjdk-17-jdk-headless \
-        tini ca-certificates \
+        ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY judge/sandbox_image/oj-exec.c /tmp/oj-exec.c
@@ -34,14 +34,15 @@ RUN python3 -m venv /opt/oj/venv \
 COPY api/ /opt/oj/api/
 COPY judge/ /opt/oj/judge/
 COPY docker/init.sql /opt/oj/docker/init.sql
-COPY deploy/huggingface/launcher.py /opt/oj/launcher.py
+COPY deploy/standalone/launcher.py /opt/oj/launcher.py
 COPY --from=frontend /src/dist /opt/oj/frontend
 
-# Spaces run the container as uid 1000 ("ubuntu" in this base image).
+# Run unprivileged (Hugging Face requires uid 1000: "ubuntu" in this base image).
 USER 1000
 ENV HOME=/home/ubuntu PATH=/opt/oj/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WORKDIR /home/ubuntu
 EXPOSE 7860
 
-ENTRYPOINT ["/usr/bin/tini", "--"]
+# The launcher is PID 1: it keeps platform secrets in a non-dumpable process
+# and reaps orphaned processes.
 CMD ["/opt/oj/venv/bin/python", "/opt/oj/launcher.py"]

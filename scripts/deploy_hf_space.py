@@ -5,7 +5,7 @@
     HF_TOKEN=hf_... python scripts/deploy_hf_space.py --space <user>/distributed-oj
 
 Creates the Space if needed, uploads every git-tracked file plus the
-all-in-one Dockerfile (deploy/huggingface/Dockerfile) at the Space root, and
+all-in-one Dockerfile (deploy/standalone/Dockerfile) at the Space root, and
 optionally stores ADMIN_PASSWORD / SECRET_KEY from the environment as Space
 secrets. Hugging Face then builds and starts the container.
 """

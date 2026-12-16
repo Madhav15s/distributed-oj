@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run the whole online judge in one container (Hugging Face Spaces).
+"""Run the whole online judge in one container (Render, Hugging Face, any VM).
 
-Starts PostgreSQL, Redis and RabbitMQ bound to 127.0.0.1, then the API (which
-also serves the built frontend), the result service and the judge workers, and
-restarts any process that exits.
+Starts PostgreSQL, Redis and RabbitMQ on 127.0.0.1 unless DATABASE_URL,
+REDIS_URL or RABBITMQ_URL point at external services, then the API (which also
+serves the built frontend), the result service and the judge workers, and
+restarts any app process that exits. Meant to run as PID 1: it reaps orphans.
 
 Security model (no Docker available, everything runs as one uid):
   * Internal passwords are random per boot and only live in config files
@@ -12,10 +13,15 @@ Security model (no Docker available, everything runs as one uid):
     only in their own workspace, no TCP (kernel >= 6.7) - so PRIVATE_DIR, the
     database files and the services are out of reach.
 
-Environment (set as Space secrets/variables):
+  * The platform's environment (which may hold external database passwords)
+    is only ever seen by this process, which makes itself non-dumpable first.
+
+Environment:
   ADMIN_PASSWORD   password for the seeded "admin" account (required to log in as admin)
   SECRET_KEY       JWT signing key (random per boot if unset: logins reset on restart)
-  DATABASE_URL     optional external PostgreSQL (e.g. Neon) for persistent data
+  DATABASE_URL     external PostgreSQL (e.g. Neon); local, ephemeral one if unset
+  REDIS_URL        external Redis/Valkey; local one if unset
+  RABBITMQ_URL     external RabbitMQ (e.g. CloudAMQP); local one if unset
   JUDGE_WORKERS    number of judge worker processes (default 2)
   SANDBOX_LANDLOCK auto | required | off (default required)
 """
@@ -186,19 +192,35 @@ def probe_isolation() -> str:
 
 # --- supervision ---------------------------------------------------------------
 
+def reap() -> dict[int, int]:
+    """Collect every exited child (ours and re-parented orphans) without blocking."""
+    exited = {}
+    while True:
+        try:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return exited
+        if pid == 0:
+            return exited
+        exited[pid] = os.waitstatus_to_exitcode(status)
+
+
 def shutdown(*_args) -> None:
     global shutting_down
     shutting_down = True
     log("shutting down")
     for name in reversed(list(children)):
-        proc = children[name]["proc"]
-        if proc.poll() is None:
-            proc.terminate()
-    deadline = time.monotonic() + 20
-    for info in children.values():
         try:
-            info["proc"].wait(timeout=max(0.1, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
+            children[name]["proc"].terminate()
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + 20
+    remaining = {info["proc"].pid for info in children.values()}
+    while remaining and time.monotonic() < deadline:
+        remaining -= set(reap())
+        time.sleep(0.2)
+    for info in children.values():
+        if info["proc"].pid in remaining:
             info["proc"].kill()
     sys.exit(0)
 
@@ -207,21 +229,22 @@ def supervise() -> None:
     infrastructure = {"postgres", "redis", "rabbitmq"}
     while not shutting_down:
         time.sleep(1)
+        exited = reap()
         for name, info in list(children.items()):
-            code = info["proc"].poll()
-            if code is None:
+            if info["proc"].pid not in exited:
                 continue
+            code = exited[info["proc"].pid]
             if name in infrastructure:
                 # Restarting a datastore under running clients is not worth the
-                # complexity here: exit and let the platform restart the Space.
+                # complexity here: exit and let the platform restart the container.
                 log(f"{name} exited with {code}; stopping container")
                 shutdown()
             delay = min(30, 2 ** min(info["restarts"], 5)) if time.monotonic() - info["started"] < 60 else 1
             log(f"{name} exited with {code}; restarting in {delay}s")
             time.sleep(delay)
-            info["restarts"] += 1
+            restarts = info["restarts"] + 1
             spawn(name, info["cmd"], info["env"], info["cwd"])
-            children[name]["restarts"] = info["restarts"]
+            children[name]["restarts"] = restarts
 
 
 def main() -> None:
@@ -234,8 +257,9 @@ def main() -> None:
     log(f"sandbox isolation probe: {probe_isolation()}")
     external_db = os.getenv("DATABASE_URL")
     database_url = external_db or start_postgres(secrets.token_urlsafe(24))
-    redis_url = start_redis(secrets.token_urlsafe(24))
-    rabbitmq_url = start_rabbitmq(secrets.token_urlsafe(24))
+    redis_url = os.getenv("REDIS_URL") or start_redis(secrets.token_urlsafe(24))
+    rabbitmq_url = os.getenv("RABBITMQ_URL") or start_rabbitmq(secrets.token_urlsafe(24))
+    log("using " + ", ".join(f"{kind} {'external' if os.getenv(var) else 'local'}" for kind, var in (("database", "DATABASE_URL"), ("redis", "REDIS_URL"), ("rabbitmq", "RABBITMQ_URL"))))
     prepare_database(database_url, os.getenv("ADMIN_PASSWORD") or None, local=not external_db)
 
     app_env = base_env() | {
@@ -269,6 +293,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if shutil.which("redis-server") is None:
+    if shutil.which("redis-server") is None and not os.getenv("REDIS_URL"):
         sys.exit("redis-server not found: run this inside the deployment image")
     main()

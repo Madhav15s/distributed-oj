@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     static_dir: str | None = Field(None, alias="STATIC_DIR")
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    @field_validator("database_url")
+    @classmethod
+    def _sqlalchemy_scheme(cls, value: str) -> str:
+        # Some providers hand out postgres:// URLs, which SQLAlchemy rejects.
+        return "postgresql://" + value[len("postgres://"):] if value.startswith("postgres://") else value
 
     @property
     def cors_origins(self) -> list[str]:

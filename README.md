@@ -53,18 +53,29 @@ Judging runs in a background thread so the RabbitMQ heartbeat keeps flowing duri
 
 `SANDBOX_LANDLOCK=required` makes subprocess mode refuse to run code when the kernel lacks Landlock.
 
-## Deployment (Hugging Face Spaces, free tier)
+## Deployment (Render free tier)
 
-`deploy/huggingface/Dockerfile` builds one image that runs PostgreSQL, Redis and RabbitMQ on `127.0.0.1`, plus the API (which also serves the built frontend on port 7860), the result service and two judge workers, supervised by `deploy/huggingface/launcher.py`. Internal service passwords are random on every boot.
+`deploy/standalone/Dockerfile` builds one image that runs the API (which also serves the built frontend), the result service and the judge workers under `deploy/standalone/launcher.py`. It also starts PostgreSQL, Redis and RabbitMQ on `127.0.0.1` for any of `DATABASE_URL`, `REDIS_URL` or `RABBITMQ_URL` that is not set, so the same image runs fully self-contained on any Docker host.
 
-```bash
-pip install huggingface_hub
-HF_TOKEN=... ADMIN_PASSWORD=... SECRET_KEY=... python scripts/deploy_hf_space.py --space <user>/distributed-oj
-```
+`render.yaml` deploys it on free tiers:
 
-Space secrets: `ADMIN_PASSWORD` (the `admin` account stays locked without it), `SECRET_KEY` (JWT key), and optionally `DATABASE_URL` for an external PostgreSQL such as Neon. Without an external database, data resets whenever the Space restarts; free Spaces also sleep after a period without traffic.
+| Piece | Service (free tier) |
+|---|---|
+| Web service (API, frontend, 1 judge worker) | Render free web service, 512 MB, sleeps after 15 min idle |
+| Redis | Render Key Value (free, created by the Blueprint) |
+| PostgreSQL | [Neon](https://neon.tech) free project |
+| RabbitMQ | [CloudAMQP](https://www.cloudamqp.com) free "Little Lemur" instance |
 
-`.github/workflows/deploy.yml` redeploys on every push to `main` once an `HF_TOKEN` repository secret exists (the Space name can be overridden with an `HF_SPACE` repository variable).
+1. Create a Neon project and copy its connection string (`postgresql://...?sslmode=require`).
+2. Create a CloudAMQP free instance and copy its AMQP URL (`amqps://...`).
+3. In Render choose **New → Blueprint**, pick this repository, and fill in `DATABASE_URL`, `RABBITMQ_URL` and `ADMIN_PASSWORD` when prompted. `SECRET_KEY` is generated.
+
+The schema and seed problem are applied on first boot. The seeded `admin` account takes `ADMIN_PASSWORD`; without it, admin login stays locked (the local default `admin123` is never active in a deployment).
+
+Notes:
+- The subprocess sandbox requires Landlock (`SANDBOX_LANDLOCK=required`). If the host kernel lacks it, submissions fail with a clear `SYSTEM_ERROR` instead of running unconfined. The startup log line `sandbox isolation probe` shows the kernel's Landlock ABI version.
+- On 512 MB, keep Java problems at a memory limit of 128 MB or less: the JVM's own overhead counts toward the instance's memory.
+- `scripts/deploy_hf_space.py` deploys the same image to a Hugging Face Docker Space (needs a PRO plan).
 
 ## Tests
 
